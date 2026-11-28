@@ -2,6 +2,7 @@
 // Copyright 2026 thebcd69 (BCD)
 // BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 // Portions copyright 2026 creeper4004: colour profiles and Settings > Appearance, from thebcd69/bcd-games pull request #27; GPL-3.0-only, modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
+// Modified for this fork on 2026-11-28: side menu instead of the top tabs in landscape, and a Store tab.
 
 import SwiftUI
 
@@ -37,6 +38,9 @@ private struct BCDOriginalFrontEnd: View {
     @State private var settingsSection: BCDSettingsSection?
     /// Y on the library tab: each press opens or closes its search.
     @State private var librarySearch = 0
+    @StateObject private var shop = BCDShopModel()
+    /// The side menu with its names, or icons only. Wide by default on iPad.
+    @AppStorage("BCDSideMenuWide") private var sideMenuWide = UIDevice.current.userInterfaceIdiom == .pad
     /// The menus over the shell (BCDMenu.swift): a game's, on a long press or X, and the library's sort.
     /// A plain reference: the screens only call it; the overlay (BCDMenuHost) is what observes it.
     @State private var cardMenu = BCDMenuModel()
@@ -66,19 +70,22 @@ private struct BCDOriginalFrontEnd: View {
         .onChange(of: store.inGame) { _, playing in
             focus.enabled = !playing
             // The game gets the memory the pictures held; they decode again afterwards.
-            if playing { BCDArt.shared.purge() }
+            if playing { BCDArt.shared.purge(); shop.release() }
         }
     }
 
     private var shell: some View {
-        VStack(spacing: 0) {
-            if layout != .phonePortrait { topBar }
-            else { portraitTitle }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shellWidth = $0; fitTopBar() }
-            if layout == .phonePortrait { portraitTabs }
-            else if hintBarShown { hintBar }
+        HStack(spacing: 0) {
+            if layout != .phonePortrait { sideMenu }
+            VStack(spacing: 0) {
+                if layout != .phonePortrait { topBar }
+                else { portraitTitle }
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shellWidth = $0; fitTopBar() }
+                if layout == .phonePortrait { portraitTabs }
+                else if hintBarShown { hintBar }
+            }
         }
         .background { BCDBackdrop() }
         .coordinateSpace(name: BCDFocus.space)
@@ -111,6 +118,7 @@ private struct BCDOriginalFrontEnd: View {
         switch tab {
         case .home: BCDHomeView(openLibrary: { tab = .library }, openDownloads: { tab = .downloads })
         case .library: BCDLibraryView(searchRequest: librarySearch)
+        case .store: BCDShopView(model: shop)
         case .downloads: BCDDownloadsView()
         }
     }
@@ -123,10 +131,12 @@ private struct BCDOriginalFrontEnd: View {
             (BCDHint(button: .rightShoulder, title: "Next"), { cycle(1) }),
             (BCDHint(button: .a, title: tab == .downloads ? "Pause or resume" : "Open"), {}),
         ]
+        // The store's page: Y goes back.
+        if tab == .store { list.append((BCDHint(button: .y, title: "Back"), { shop.back() })) }
         // The library's search: Y opens it (and closes it again).
         if tab == .library { list.append((BCDHint(button: .y, title: "Search"), { librarySearch += 1 })) }
         // A game's menu: X while the ring is on its card (Home's recent games and Continue playing, the Library's grid).
-        if tab != .downloads, let game = BCDMenuModel.gameID(focused: focus.focused, store: store) {
+        if tab != .downloads, tab != .store, let game = BCDMenuModel.gameID(focused: focus.focused, store: store) {
             list.append((BCDHint(button: .x, title: "Menu"), { cardMenu.showCard(game) }))
         }
         list.append((BCDHint(button: .menu, title: "Settings"), { openSettings() }))
@@ -145,14 +155,46 @@ private struct BCDOriginalFrontEnd: View {
 
     // MARK: Bars
 
+    private var sideMenu: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(.easeOut(duration: 0.18)) { sideMenuWide.toggle() } } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 38)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(sideMenuWide ? "Collapse menu" : "Expand menu")
+            if focus.controllerActive { shoulder("LB").padding(.leading, 7) }
+            ForEach(BCDTab.allCases) { item in tabButton(item) }
+            if focus.controllerActive { shoulder("RB").padding(.leading, 7) }
+            Spacer(minLength: 4)
+            Button { openSettings() } label: { sideRow("Settings", "gearshape.fill") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(width: sideMenuWide ? 176 : 60, alignment: .leading)
+        .background { BCDStyle.ground.opacity(0.92).ignoresSafeArea(edges: [.top, .bottom, .leading]) }
+        .overlay(alignment: .trailing) { Rectangle().fill(BCDStyle.stroke).frame(width: 1).ignoresSafeArea() }
+    }
+
+    private func sideRow(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).frame(width: 24)
+            if sideMenuWide {
+                Text(title).font(BCDStyle.heading(15)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 10).frame(minWidth: 44, minHeight: 40)
+        .contentShape(Rectangle())
+    }
+
     private var topBar: some View {
         HStack(spacing: 8) {
-            if focus.controllerActive { shoulder("LB") }
-            ForEach(BCDTab.allCases) { item in tabButton(item) }
-            if focus.controllerActive { shoulder("RB") }
+            Text(tab.title).font(BCDStyle.title(layout == .pad ? 26 : 20))
             Spacer(minLength: 12)
             statusChips(tight: topBarTight)
-            settingsButton
         }
         .padding(.horizontal, layout.gutter).padding(.top, layout == .pad ? 10 : 6).padding(.bottom, 6)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { topBarWidth = $0; fitTopBar() }
@@ -216,15 +258,15 @@ private struct BCDOriginalFrontEnd: View {
     private func tabButton(_ item: BCDTab) -> some View {
         let selected = item == tab
         return Button { withAnimation(.easeOut(duration: 0.18)) { tab = item } } label: {
-            HStack(spacing: 7) {
-                Text(item.title).font(BCDStyle.heading(layout == .pad ? 18 : 16))
-                if item == .downloads && !store.downloads.isEmpty { badge }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .foregroundStyle(selected ? BCDStyle.ground : BCDStyle.textSoft)
-            .background { if selected { Capsule().fill(BCDStyle.text) } }
+            sideRow(item.title, item.symbol)
+                .foregroundStyle(selected ? BCDStyle.ground : BCDStyle.textSoft)
+                .background { if selected { RoundedRectangle(cornerRadius: 10).fill(BCDStyle.text) } }
+                .overlay(alignment: .topTrailing) {
+                    if item == .downloads && !store.downloads.isEmpty { badge.scaleEffect(0.8) }
+                }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -309,12 +351,13 @@ private struct BCDOriginalFrontEnd: View {
 }
 
 enum BCDTab: String, CaseIterable, Identifiable {
-    case home, library, downloads
+    case home, library, store, downloads
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: return "Home"
         case .library: return "Library"
+        case .store: return "Store"
         case .downloads: return "Downloads"
         }
     }
@@ -322,6 +365,7 @@ enum BCDTab: String, CaseIterable, Identifiable {
         switch self {
         case .home: return "house.fill"
         case .library: return "square.grid.2x2.fill"
+        case .store: return "bag.fill"
         case .downloads: return "arrow.down.circle.fill"
         }
     }
@@ -351,7 +395,7 @@ private struct BCDDuoFrontEnd: View {
 
     init(store: BCDStore, tab: BCDTab = .home, focus: BCDFocus? = nil) {
         self.store = store
-        _tab = State(initialValue: BCDDuoTab(rawValue: tab.rawValue)!)
+        _tab = State(initialValue: BCDDuoTab(rawValue: tab.rawValue) ?? .home)
         _focus = StateObject(wrappedValue: focus ?? BCDFocus())
     }
 
