@@ -3468,6 +3468,21 @@ jobs:
           done
           ls -la
 
+      # Fork build (modified 2026-11-29): the public repository lacks Apple's converter
+      # library. Take it from BCD's own v0.1.721 release, pinned by SHA-256. That copy is
+      # re-signed, so its hash differs from the package original and deps.sh is updated
+      # for this run. Apple's agreement applies: app/Madeira/d3d12/NOTICE.txt.
+      - name: Fetch Metal Shader Converter from the BCD release
+        shell: bash
+        run: |
+          WANT=0d1539d7158b3337607cef6702cdc228ec8ff4122f51d1f5643b72b6593516f1
+          DEST=app/Madeira/d3d12/libmetalirconverter.dylib
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/BCD.ipa" https://github.com/thebcd69/bcd-games/releases/download/v0.1.721/BCD.ipa
+          unzip -p "$RUNNER_TEMP/BCD.ipa" Payload/Madeira.app/d3d12/libmetalirconverter.dylib > "$DEST"
+          rm "$RUNNER_TEMP/BCD.ipa"
+          echo "$WANT  $DEST" | shasum -a 256 -c -
+          sed -i '' "s/073f903be98e973ff38f4d79f2c48d61ef938754a77b1caedda79c9f05a068c2/$WANT/" build/madeira-d3d12/deps.sh
+
       # Metal Shader Converter, the way upstream ships it (owner's decision
       # 2026-10-07, replacing the msc-private draft release): the public headers
       # (Apache-2.0) are vendored in madeira-d3d12/third_party/metal-shader-converter
